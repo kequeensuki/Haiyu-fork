@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using Microsoft.Win32.SafeHandles;
 using Waves.Core.Models.Options;
 
 namespace Waves.Core.Services;
@@ -6,10 +7,13 @@ namespace Waves.Core.Services;
 internal readonly record struct GameProcessState(bool IsRunning, DateTime? StartTime, bool IsAvailable = true);
 
 /// <summary>
-/// 按安装目录中的完整路径识别游戏进程，不将第三方启动器或其他目录的同名程序视为游戏。
+/// 按安装目录中的完整路径识别和终止游戏进程，不将第三方启动器或其他目录的同名程序视为游戏。
 /// </summary>
 internal static class GameProcessService
 {
+    private const uint ProcessTerminate = 0x0001;
+    private const uint ProcessQueryLimitedInformation = 0x1000;
+
     internal static string[] GetExecutablePaths(string gameFolder, GameType gameType)
     {
         if (string.IsNullOrWhiteSpace(gameFolder) || !Path.IsPathFullyQualified(gameFolder))
@@ -92,7 +96,7 @@ internal static class GameProcessService
             try
             {
                 // 只有明确强制退出时才申请终止/有限查询权限；被动检测仍不打开进程句柄。
-                GameProcessTermination.TryTerminate(process.Id, nativePaths);
+                TryTerminate(process.Id, nativePaths);
             }
             catch (Win32Exception ex) when (ex.NativeErrorCode == 5)
             {
@@ -127,4 +131,50 @@ internal static class GameProcessService
             await Task.Delay(remaining < TimeSpan.FromMilliseconds(100) ? remaining : TimeSpan.FromMilliseconds(100));
         }
     }
+
+    /// <summary>仅供用户确认的强制退出操作使用，不参与运行状态检测。</summary>
+    internal static bool TryTerminate(uint processId, IReadOnlyCollection<string> nativePaths)
+    {
+        using var handle = OpenProcess(ProcessTerminate | ProcessQueryLimitedInformation, false, processId);
+        if (handle.IsInvalid)
+        {
+            var error = Marshal.GetLastWin32Error();
+            if (error == 87) // 枚举后进程已退出。
+                return false;
+            throw new Win32Exception(error);
+        }
+
+        // 使用同一个句柄复核完整路径并终止，避免 PID 在快照后复用而误杀其他程序。
+        var path = GetImagePath(handle);
+        if (!nativePaths.Contains(path, StringComparer.OrdinalIgnoreCase))
+            return false;
+        if (!TerminateProcess(handle, 1))
+            throw new Win32Exception(Marshal.GetLastWin32Error());
+        return true;
+    }
+
+    private static string GetImagePath(SafeProcessHandle handle)
+    {
+        var buffer = new char[512];
+        while (true)
+        {
+            var length = buffer.Length;
+            if (QueryFullProcessImageName(handle, 1, buffer, ref length))
+                return new string(buffer, 0, length);
+            var error = Marshal.GetLastWin32Error();
+            if (error != 122 || buffer.Length == 32768)
+                throw new Win32Exception(error);
+            buffer = new char[Math.Min(buffer.Length * 2, 32768)];
+        }
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern SafeProcessHandle OpenProcess(uint desiredAccess, bool inheritHandle, uint processId);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool TerminateProcess(SafeProcessHandle process, uint exitCode);
+
+    [DllImport("kernel32.dll", EntryPoint = "QueryFullProcessImageNameW", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool QueryFullProcessImageName(SafeProcessHandle process, uint flags,
+        [Out] char[] imagePath, ref int size);
 }

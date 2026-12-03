@@ -311,14 +311,14 @@ public sealed class GameProcessServiceTests
     {
         var other = Start(Path.Combine(directory, "other", "Client-Win64-Shipping.exe"));
         var nativePaths = Paths().Select(path => ProcessScan.TryGetNativePath(path)!).ToArray();
-        Assert.IsFalse(GameProcessTermination.TryTerminate((uint)other.Id, nativePaths));
+        Assert.IsFalse(GameProcessService.TryTerminate((uint)other.Id, nativePaths));
         Assert.IsFalse(other.HasExited);
     }
 
     [TestMethod]
     public void NativeTerminationSkipsAnInvalidOrExitedPid()
     {
-        Assert.IsFalse(GameProcessTermination.TryTerminate(uint.MaxValue, []));
+        Assert.IsFalse(GameProcessService.TryTerminate(uint.MaxValue, []));
     }
 
     [TestMethod]
