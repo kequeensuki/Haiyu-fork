@@ -267,6 +267,7 @@ public static class InstanceBuilderExtensions
                         (s, o) => new WavesPlayerCardCacheServices(AppSettings.WavesRecordFolderV3)
                     )
                     .AddSingleton<ABIRuntimeService>()
+                    .AddSingleton<IGameProcessElevationService, GameProcessElevationService>()
                     #endregion
                     #region Toolkit
                     .AddTransient<ToolkitPage>()

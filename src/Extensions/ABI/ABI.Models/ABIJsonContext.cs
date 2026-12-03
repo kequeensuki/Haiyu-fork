@@ -2,6 +2,8 @@ using System.Text.Json.Serialization;
 
 namespace ABI.Models;
 
+[JsonSerializable(typeof(GameProcessStopRequest))]
+[JsonSerializable(typeof(GameProcessStopProgress))]
 [JsonSerializable(typeof(CleanMemoryRequest))]
 [JsonSerializable(typeof(RunResult))]
 [JsonSerializable(typeof(CleanMemoryProgress))]

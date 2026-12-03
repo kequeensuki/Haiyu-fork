@@ -1,3 +1,8 @@
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using Microsoft.Win32.SafeHandles;
 using System.Diagnostics;
 using System.Reflection;
 using Waves.Core.Common;
@@ -6,7 +11,6 @@ using Waves.Core.GameContext;
 using Waves.Core.Models;
 using Waves.Core.Models.CoreApi;
 using Waves.Core.Models.Options;
-using System.Text;
 using Waves.Core.Models.Enums;
 using Waves.Core.Services;
 
@@ -280,30 +284,164 @@ public sealed class GameProcessServiceTests
     }
 
     [TestMethod]
-    public async Task ElevatedScriptRechecksPathsAndEscapesDirectoryNames()
+    public async Task StopsGameInDirectoryContainingShellMetacharactersWithoutAShell()
     {
         var paths = GameProcessService.GetExecutablePaths(Path.Combine(directory, "安装'目录; $()"), GameType.Waves);
         var bootstrap = Start(paths[0]);
         var client = Start(paths[1]);
         var other = Start(Paths()[1]);
-        var script = GameProcessService.BuildStopScript(paths);
-        var encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
-        // 直接运行同一脚本验证匹配逻辑，不在自动化测试中触发 UAC。
-        using var helper = Process.Start(new ProcessStartInfo
-        {
-            FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System),
-                @"WindowsPowerShell\v1.0\powershell.exe"),
-            Arguments = $"-NoProfile -NonInteractive -EncodedCommand {encoded}",
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            WindowStyle = ProcessWindowStyle.Hidden,
-        })!;
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-        await helper.WaitForExitAsync(timeout.Token);
-        Assert.AreEqual(0, helper.ExitCode);
+        Assert.IsTrue(await GameProcessService.StopAsync(paths));
         Assert.IsTrue(bootstrap.HasExited);
         Assert.IsTrue(client.HasExited);
         Assert.IsFalse(other.HasExited);
+    }
+
+    [TestMethod]
+    public async Task DoesNotRequestElevationWhenDirectTerminationSucceeds()
+    {
+        var game = Start(Paths()[1]);
+        var elevation = new TestElevationService(_ => throw new AssertFailedException("不应请求提权"));
+        Assert.IsTrue(await GameProcessService.StopAsync(Paths(), elevation));
+        Assert.AreEqual(0, elevation.Calls);
+        Assert.IsTrue(game.HasExited);
+    }
+
+    [TestMethod]
+    public void NativeTerminationRechecksPathUsingTheTerminationHandle()
+    {
+        var other = Start(Path.Combine(directory, "other", "Client-Win64-Shipping.exe"));
+        var nativePaths = Paths().Select(path => ProcessScan.TryGetNativePath(path)!).ToArray();
+        Assert.IsFalse(GameProcessTermination.TryTerminate((uint)other.Id, nativePaths));
+        Assert.IsFalse(other.HasExited);
+    }
+
+    [TestMethod]
+    public void NativeTerminationSkipsAnInvalidOrExitedPid()
+    {
+        Assert.IsFalse(GameProcessTermination.TryTerminate(uint.MaxValue, []));
+    }
+
+    [TestMethod]
+    public async Task AccessDeniedRequestsElevationAndPassesOnlyTheSelectedPaths()
+    {
+        var paths = Paths();
+        var game = Start(paths[1]);
+        using var denied = new DenyTerminationScope(game);
+        var elevation = new TestElevationService(async received =>
+        {
+            CollectionAssert.AreEqual(paths, received.ToArray());
+            Assert.IsFalse(game.HasExited);
+            denied.Restore();
+            Assert.IsTrue(await GameProcessService.StopAsync(received));
+        });
+        Assert.IsTrue(await GameProcessService.StopAsync(paths, elevation));
+        Assert.AreEqual(1, elevation.Calls);
+        Assert.IsTrue(game.HasExited);
+    }
+
+    [TestMethod]
+    public async Task ContextForwardsItsElevationServiceWhenStoppingAnExternalGame()
+    {
+        var game = Start(Paths()[1]);
+        using var denied = new DenyTerminationScope(game);
+        var context = await CreateContextAsync();
+        var elevation = new TestElevationService(async paths =>
+        {
+            denied.Restore();
+            Assert.IsTrue(await GameProcessService.StopAsync(paths));
+        });
+        context.ProcessElevationService = elevation;
+        Assert.IsTrue(context.RuntimeState.IsRunning);
+        Assert.IsTrue(await context.StopGameAsync());
+        Assert.AreEqual(1, elevation.Calls);
+        Assert.IsFalse(context.RuntimeState.IsRunning);
+        Assert.IsTrue(game.HasExited);
+    }
+
+    [TestMethod]
+    public async Task AccessDeniedWithoutAnElevationServiceFailsWithoutClaimingSuccess()
+    {
+        var game = Start(Paths()[1]);
+        using var denied = new DenyTerminationScope(game);
+        var error = await Assert.ThrowsExceptionAsync<Win32Exception>(() => GameProcessService.StopAsync(Paths()));
+        Assert.AreEqual(5, error.NativeErrorCode);
+        Assert.IsFalse(game.HasExited);
+    }
+
+    [TestMethod]
+    public async Task CancellingElevationPreservesTheCancellationErrorAndRunningGame()
+    {
+        var game = Start(Paths()[1]);
+        using var denied = new DenyTerminationScope(game);
+        var elevation = new TestElevationService(_ => Task.FromException(new Win32Exception(1223)));
+        var error = await Assert.ThrowsExceptionAsync<Win32Exception>(() => GameProcessService.StopAsync(Paths(), elevation));
+        Assert.AreEqual(1223, error.NativeErrorCode);
+        Assert.AreEqual(1, elevation.Calls);
+        Assert.IsFalse(game.HasExited);
+    }
+
+    [TestMethod]
+    public async Task ElevationFailureDoesNotReportSuccessfulTermination()
+    {
+        var game = Start(Paths()[1]);
+        using var denied = new DenyTerminationScope(game);
+        var elevation = new TestElevationService(_ => Task.FromException(new InvalidOperationException("测试宿主失败")));
+        await Assert.ThrowsExceptionAsync<InvalidOperationException>(() => GameProcessService.StopAsync(Paths(), elevation));
+        Assert.AreEqual(1, elevation.Calls);
+        Assert.IsFalse(game.HasExited);
+    }
+
+    // 只修改测试自行创建的 cmd 副本；保留创建句柄并在 finally/Dispose 中恢复 DACL。
+    private sealed class DenyTerminationScope : IDisposable
+    {
+        private readonly SafeProcessHandle handle;
+        private readonly byte[] original;
+        private bool restored;
+
+        public DenyTerminationScope(Process process)
+        {
+            handle = process.SafeHandle;
+            GetKernelObjectSecurity(handle, 4, null, 0, out var length);
+            original = new byte[checked((int)length)];
+            if (!GetKernelObjectSecurity(handle, 4, original, length, out _))
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            var security = new RawSecurityDescriptor(original, 0);
+            using var identity = WindowsIdentity.GetCurrent();
+            security.DiscretionaryAcl!.InsertAce(0, new CommonAce(AceFlags.None,
+                AceQualifier.AccessDenied, 1, identity.User!, false, null));
+            var restricted = new byte[security.BinaryLength];
+            security.GetBinaryForm(restricted, 0);
+            if (!SetKernelObjectSecurity(handle, 4, restricted))
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+        }
+
+        public void Restore()
+        {
+            if (restored)
+                return;
+            if (!SetKernelObjectSecurity(handle, 4, original))
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            restored = true;
+        }
+
+        public void Dispose() => Restore();
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        private static extern bool GetKernelObjectSecurity(SafeProcessHandle handle, uint information,
+            byte[]? descriptor, uint length, out uint needed);
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        private static extern bool SetKernelObjectSecurity(SafeProcessHandle handle, uint information, byte[] descriptor);
+    }
+
+    private sealed class TestElevationService(Func<IReadOnlyCollection<string>, Task> stop) : IGameProcessElevationService
+    {
+        public int Calls { get; private set; }
+        public Task StopAsync(IReadOnlyCollection<string> paths)
+        {
+            Calls++;
+            return stop(paths);
+        }
     }
 
     [DataTestMethod]

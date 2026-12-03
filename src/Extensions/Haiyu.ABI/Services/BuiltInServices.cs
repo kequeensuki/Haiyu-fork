@@ -37,6 +37,9 @@ public static class BuiltInServices
             RunResult,
             ABISystemConfigService
         >(Contract.ABISystemConfigContract);
+        services.AddPrivilegedService<
+            GameProcessStopRequest, GameProcessStopProgress, RunResult, GameProcessStopService
+        >(Contract.GameProcessStopContract);
         services.AddSingleton<XBoxController>();
         services.AddSingleton<XBoxService>();
         services.AddPrivilegedService<

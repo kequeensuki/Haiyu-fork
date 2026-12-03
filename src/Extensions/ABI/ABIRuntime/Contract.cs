@@ -8,6 +8,13 @@ namespace ABIRuntime;
 
 public static class Contract
 {
+    public static PrivilegedServiceContract<GameProcessStopRequest, GameProcessStopProgress, RunResult>
+        GameProcessStopContract => new(
+            "haiyu.stopGame.v1",
+            ABIJsonContext.Default.GameProcessStopRequest,
+            ABIJsonContext.Default.GameProcessStopProgress,
+            ABIJsonContext.Default.RunResult);
+
     public static PrivilegedServiceContract<
         ABISystemConfigRequest,
         ABISystemConfigProgress,

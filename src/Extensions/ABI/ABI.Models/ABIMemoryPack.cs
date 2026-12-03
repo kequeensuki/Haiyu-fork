@@ -17,6 +17,8 @@ public static class ABIMemoryPack
         if (Interlocked.Exchange(ref _registered, 1) != 0)
             return;
 
+        MemoryPackFormatterProvider.Register<GameProcessStopRequest>();
+        MemoryPackFormatterProvider.Register<GameProcessStopProgress>();
         MemoryPackFormatterProvider.Register<CleanMemoryRequest>();
         MemoryPackFormatterProvider.Register<CleanMemoryProgress>();
         MemoryPackFormatterProvider.Register<CMonitorRequest>();

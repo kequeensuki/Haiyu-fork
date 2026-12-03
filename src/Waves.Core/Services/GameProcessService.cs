@@ -76,46 +76,39 @@ internal static class GameProcessService
         return true;
     }
 
-    internal static async Task<bool> StopAsync(IReadOnlyCollection<string> executablePaths)
+    internal static async Task<bool> StopAsync(IReadOnlyCollection<string> executablePaths,
+        IGameProcessElevationService? elevationService = null)
     {
-        var processes = GetGameProcesses(executablePaths);
-        if (processes.Count == 0)
+        if (!TryGetGameProcessSnapshot(executablePaths, out var processes))
+            throw new InvalidOperationException("无法查询游戏进程状态");
+        if (processes.Length == 0)
             return false;
 
-        try
+        var nativePaths = executablePaths.Select(path => ProcessScan.TryGetNativePath(path)
+            ?? throw new InvalidOperationException("无法解析游戏进程路径")).ToArray();
+        var requiresElevation = false;
+        foreach (var process in processes)
         {
-            var requiresElevation = false;
-            foreach (var process in processes)
+            try
             {
-                try
-                {
-                    if (process.HasExited)
-                        continue;
-                    process.Kill();
-                    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-                    await process.WaitForExitAsync(timeout.Token);
-                }
-                catch (Win32Exception ex) when (ex.NativeErrorCode == 5)
-                {
-                    requiresElevation = true;
-                }
-                catch (InvalidOperationException) when (process.HasExited)
-                {
-                    // 枚举后进程自行退出，无需再处理。
-                }
+                // 只有明确强制退出时才申请终止/有限查询权限；被动检测仍不打开进程句柄。
+                GameProcessTermination.TryTerminate(process.Id, nativePaths);
             }
-
-            if (requiresElevation)
-                await StopElevatedAsync(executablePaths);
+            catch (Win32Exception ex) when (ex.NativeErrorCode == 5)
+            {
+                requiresElevation = true;
+            }
         }
-        finally
+
+        // 被拒绝的进程可能已自行退出，重新检查后再请求高权限宿主。
+        if (requiresElevation && IsGameRunning(executablePaths))
         {
-            foreach (var process in processes)
-                process.Dispose();
+            if (elevationService is null)
+                throw new Win32Exception(5);
+            await elevationService.StopAsync(executablePaths);
         }
 
-        // 先释放终止操作持有的进程对象，再给内核快照留出收敛时间。
-        // 退出信号后的一次快照仍可能命中正在清理的游戏，不能立即报退出失败。
+        // 终止请求返回后，等待系统快照中的游戏进程完成清理。
         if (!await WaitForExitAsync(executablePaths, TimeSpan.FromSeconds(10)))
             throw new InvalidOperationException("游戏进程仍在运行");
         return true;
@@ -133,82 +126,5 @@ internal static class GameProcessService
                 return false;
             await Task.Delay(remaining < TimeSpan.FromMilliseconds(100) ? remaining : TimeSpan.FromMilliseconds(100));
         }
-    }
-
-    private static List<Process> GetGameProcesses(IReadOnlyCollection<string> executablePaths)
-    {
-        if (!TryGetGameProcessSnapshot(executablePaths, out var snapshot))
-            throw new InvalidOperationException("无法查询游戏进程状态");
-        var processes = new List<Process>();
-        try
-        {
-            // 只有用户确认强制退出才创建用于结束进程的对象；运行检测不访问进程句柄。
-            foreach (var process in snapshot)
-            {
-                try
-                {
-                    processes.Add(Process.GetProcessById((int)process.Id));
-                }
-                catch (ArgumentException)
-                {
-                    // 系统快照返回后进程已退出。
-                }
-            }
-            return processes;
-        }
-        catch
-        {
-            foreach (var process in processes)
-                process.Dispose();
-            throw;
-        }
-    }
-
-    private static async Task StopElevatedAsync(IReadOnlyCollection<string> executablePaths)
-    {
-        var script = BuildStopScript(executablePaths);
-        var encodedCommand = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
-        using var helper = Process.Start(new ProcessStartInfo
-        {
-            //FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System),
-            //    @"WindowsPowerShell\v1.0\powershell.exe"),
-            FileName = "powershell.exe",
-            Arguments = $"-NoProfile -NonInteractive -EncodedCommand {encodedCommand}",
-            UseShellExecute = true,
-            Verb = "runas",
-            WindowStyle = ProcessWindowStyle.Hidden,
-        }) ?? throw new InvalidOperationException("无法启动管理员进程");
-        await helper.WaitForExitAsync();
-        if (helper.ExitCode != 0)
-            throw new InvalidOperationException("无法结束游戏进程，请检查权限后重试");
-    }
-
-    internal static string BuildStopScript(IReadOnlyCollection<string> executablePaths)
-    {
-        var paths = string.Join(",", executablePaths.Select(path => "'" + path.Replace("'", "''") + "'"));
-        return $$"""
-            $ErrorActionPreference = 'Stop'
-            $paths = @({{paths}})
-            $names = @($paths | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) } | Select-Object -Unique)
-            $processes = @(Get-Process -Name $names -ErrorAction SilentlyContinue)
-            try {
-                foreach ($process in $processes) {
-                    try {
-                        if ($process.HasExited) { continue }
-                        if ($paths -contains $process.MainModule.FileName) {
-                            $process.Kill()
-                            if (-not $process.WaitForExit(10000)) { throw 'Game process did not exit' }
-                        }
-                    } catch {
-                        if (-not $process.HasExited) { throw }
-                    }
-                }
-                exit 0
-            } catch {
-                exit 1
-            } finally {
-                foreach ($process in $processes) { $process.Dispose() }
-            }
-            """;
     }
 }

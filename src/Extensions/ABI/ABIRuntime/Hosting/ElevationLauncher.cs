@@ -32,7 +32,9 @@ internal static class ElevationLauncher
 
         if (!NativeMethods.ShellExecuteEx(ref info))
         {
-            return -1;
+            // 保留用户取消 UAC 等原生错误，调用方才能区分取消与业务失败。
+            int error = Marshal.GetLastWin32Error();
+            return error != 0 ? error : -1;
         }
         if (info.hProcess != 0)
         {

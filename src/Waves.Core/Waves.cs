@@ -30,6 +30,7 @@ public static class Waves
                         provider.GetRequiredService<GrayOpenService>(),
                         provider.GetRequiredService<SystemProxySettings>()
                     );
+                    context.ProcessElevationService = provider.GetService<IGameProcessElevationService>();
                     context.HttpClientService = provider.GetRequiredService<IHttpClientService>();
                     context.GameEventPublisher =
                         provider.GetRequiredKeyedService<GameEventPublisher>(
@@ -50,6 +51,7 @@ public static class Waves
                         provider.GetRequiredService<GrayOpenService>(),
                         provider.GetRequiredService<SystemProxySettings>()
                     );
+                    context.ProcessElevationService = provider.GetService<IGameProcessElevationService>();
                     context.HttpClientService = provider.GetRequiredService<IHttpClientService>();
                     context.GameEventPublisher =
                         provider.GetRequiredKeyedService<GameEventPublisher>(
@@ -70,6 +72,7 @@ public static class Waves
                         provider.GetRequiredService<GrayOpenService>(),
                         provider.GetRequiredService<SystemProxySettings>()
                     );
+                    context.ProcessElevationService = provider.GetService<IGameProcessElevationService>();
                     context.HttpClientService = provider.GetRequiredService<IHttpClientService>();
                     context.GameEventPublisher =
                         provider.GetRequiredKeyedService<GameEventPublisher>(
@@ -90,6 +93,7 @@ public static class Waves
                         provider.GetRequiredService<GrayOpenService>(),
                         provider.GetRequiredService<SystemProxySettings>()
                     );
+                    context.ProcessElevationService = provider.GetService<IGameProcessElevationService>();
                     context.HttpClientService = provider.GetRequiredService<IHttpClientService>();
                     context.GameEventPublisher =
                         provider.GetRequiredKeyedService<GameEventPublisher>(
@@ -110,6 +114,7 @@ public static class Waves
                         provider.GetRequiredService<GrayOpenService>(),
                         provider.GetRequiredService<SystemProxySettings>()
                     );
+                    context.ProcessElevationService = provider.GetService<IGameProcessElevationService>();
                     context.HttpClientService = provider.GetRequiredService<IHttpClientService>();
                     context.GameEventPublisher =
                         provider.GetRequiredKeyedService<GameEventPublisher>(
@@ -130,6 +135,7 @@ public static class Waves
                         provider.GetRequiredService<GrayOpenService>(),
                         provider.GetRequiredService<SystemProxySettings>()
                     );
+                    context.ProcessElevationService = provider.GetService<IGameProcessElevationService>();
                     context.HttpClientService = provider.GetRequiredService<IHttpClientService>();
                     context.GameEventPublisher =
                         provider.GetRequiredKeyedService<GameEventPublisher>(
@@ -150,6 +156,7 @@ public static class Waves
                         provider.GetRequiredService<GrayOpenService>(),
                         provider.GetRequiredService<SystemProxySettings>()
                     );
+                    context.ProcessElevationService = provider.GetService<IGameProcessElevationService>();
                     context.HttpClientService = provider.GetRequiredService<IHttpClientService>();
                     context.GameEventPublisher =
                         provider.GetRequiredKeyedService<GameEventPublisher>(

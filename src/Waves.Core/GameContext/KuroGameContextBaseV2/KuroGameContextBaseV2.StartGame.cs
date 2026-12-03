@@ -149,6 +149,8 @@ namespace Waves.Core.GameContext
             return elapsed > TimeSpan.Zero ? elapsed : TimeSpan.Zero;
         }
 
+        internal IGameProcessElevationService? ProcessElevationService { get; set; }
+
         public async Task<bool> StopGameAsync()
         {
             await _gameProcessLock.WaitAsync();
@@ -158,7 +160,7 @@ namespace Waves.Core.GameContext
                 await SynchronizeGameProcessCoreAsync(CancellationToken.None);
                 if (!_isStarting)
                     return false;
-                var stopped = await GameProcessService.StopAsync(_gameExecutablePaths);
+                var stopped = await GameProcessService.StopAsync(_gameExecutablePaths, ProcessElevationService);
                 if (stopped)
                 {
                     Logger.WriteInfo("已强制退出游戏");

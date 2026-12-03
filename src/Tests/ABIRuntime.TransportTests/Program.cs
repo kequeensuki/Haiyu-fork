@@ -23,6 +23,7 @@ internal static class Program
         ABIMemoryPack.EnsureFormatters();
         var tests = new (string Name, Func<Task> Run)[]
         {
+            ("游戏终止服务、精确路径、取消与 AOT 序列化", GameProcessStopTests.RunAsync),
             ("Xbox 档位、序列化、服务与本机 XInput", TestXboxSessionsAsync),
             ("DI 构造注入、作用域与释放", TestDependencyInjectionAsync),
             ("MonitorRecord JSON/MemoryPack AOT 序列化", TestMonitorSerializationAsync),
